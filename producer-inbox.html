@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Producer Inbox | uRSeed</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<!-- Firebase v8 -->
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+<script src="firebase-config.js"></script>
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"/>
+
+<style>
+*{box-sizing:border-box}
+
+body{
+  margin:0;
+  font-family:Segoe UI, Arial, sans-serif;
+  background:#0b102e;
+  color:white;
+}
+
+/* HEADER */
+header{
+  position:sticky;
+  top:0;
+  background:#0f1645;
+  padding:16px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  box-shadow:0 6px 20px rgba(0,0,0,.6);
+}
+header h2{
+  margin:0;
+  color:#00ffd5;
+  font-size:1.1rem;
+}
+.back{
+  position:absolute;
+  left:10px;
+  top:16px;
+  color:red;
+  border:1px solid red;
+  padding:6px 10px;
+  border-radius:6px;
+  cursor:pointer;
+  font-size:.85rem;
+}
+
+main{
+  max-width:800px;
+  margin:auto;
+  padding:20px;
+}
+
+.chat{
+  background:#121b4d;
+  padding:14px 16px;
+  border-radius:14px;
+  margin-bottom:14px;
+  cursor:pointer;
+  display:flex;
+  align-items:center;
+  gap:14px;
+  transition:.25s;
+}
+.chat:hover{ background:#1a2390; }
+
+.avatar{
+  width:46px;
+  height:46px;
+  border-radius:50%;
+  object-fit:cover;
+  background:#222;
+}
+
+.info{ flex:1; }
+.info .name{
+  color:#00ffd5;
+  font-weight:bold;
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.info .last{
+  font-size:.85rem;
+  opacity:.85;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+
+.online{
+  width:8px;
+  height:8px;
+  border-radius:50%;
+  background:#00ff6a;
+}
+
+.time{
+  font-size:.75rem;
+  opacity:.6;
+  text-align:right;
+}
+
+.unread{
+  background:red;
+  color:white;
+  font-size:.7rem;
+  padding:3px 7px;
+  border-radius:10px;
+  margin-top:6px;
+  display:inline-block;
+}
+
+.empty{
+  text-align:center;
+  opacity:.7;
+  margin-top:40px;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <div class="back" onclick="location.href='producer-artists.html'">← Back</div>
+  <h2><i class="fas fa-inbox"></i> Producer Inbox</h2>
+</header>
+
+<main>
+  <div id="inbox"></div>
+</main>
+
+<script>
+let currentUser;
+let chatsRef;
+const inbox = document.getElementById("inbox");
+
+/* AUTH */
+firebase.auth().onAuthStateChanged(user=>{
+  if(!user) return location.href="producer-login.html";
+
+  firebase.database().ref("users/"+user.uid+"/role").once("value").then(snap=>{
+    if(snap.val() !== "producer"){
+      alert("Not a producer account");
+      location.href="index.html";
+      return;
+    }
+    currentUser = user;
+    loadInbox();
+  });
+});
+
+/* LOAD INBOX */
+function loadInbox(){
+  chatsRef = firebase.database()
+    .ref("chats")
+    .orderByChild("producerId")
+    .equalTo(currentUser.uid);
+
+  chatsRef.on("value", snap=>{
+    inbox.innerHTML = "";
+
+    if(!snap.exists()){
+      inbox.innerHTML = "<div class='empty'>No messages yet</div>";
+      return;
+    }
+
+    const chats=[];
+    snap.forEach(s=>chats.push({id:s.key,...s.val()}));
+    chats.sort((a,b)=>(b.lastTime||0)-(a.lastTime||0));
+
+    chats.forEach(chat=>{
+      firebase.database().ref("artistProfiles/"+chat.artistId).once("value").then(p=>{
+        const a=p.val()||{};
+        const name=a.name||"Artist";
+        const photo=a.photo||"https://via.placeholder.com/100";
+
+        /* ONLINE STATUS (FIXED) */
+        firebase.database().ref("status/"+chat.artistId).once("value").then(st=>{
+          const online = st.val()?.online;
+
+          const row=document.createElement("div");
+          row.className="chat";
+          row.onclick=()=>openChat(chat.id);
+
+          const lastMsg =
+            chat.lastMessage === "audio" ? "🎧 Voice message" :
+            chat.lastMessage === "image" ? "🖼 Image" :
+            chat.lastMessage || "No messages yet";
+
+          row.innerHTML=`
+            <img class="avatar" src="${photo}">
+            <div class="info">
+              <div class="name">
+                ${name}
+                ${online?'<span class="online"></span>':''}
+              </div>
+              <div class="last">${lastMsg}</div>
+              ${chat.unread_producer>0?`<div class="unread">${chat.unread_producer}</div>`:''}
+            </div>
+            <div class="time">
+              ${chat.lastTime?new Date(chat.lastTime).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):""}
+            </div>
+          `;
+
+          inbox.appendChild(row);
+        });
+      });
+    });
+  });
+}
+
+/* OPEN CHAT */
+function openChat(chatId){
+  sessionStorage.setItem("chatId", chatId);
+  location.href="producer-chat.html";
+}
+
+/* CLEANUP */
+window.addEventListener("beforeunload",()=>{
+  if(chatsRef) chatsRef.off();
+});
+</script>
+
+</body>
+</html>
